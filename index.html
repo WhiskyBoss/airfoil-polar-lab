@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>翼型極曲線實驗室 Airfoil Polar Lab</title>
+<style>
+:root{--bg:#0b1220;--card:#141e33;--card2:#1a2745;--ink:#e8eefc;--mut:#9db0d6;--acc:#ffb454;--acc2:#4cc9f0;--good:#52e0a4;--bad:#ff6b81;--line:#2a3a5f}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;background:radial-gradient(1000px 500px at 80% -10%,#1d3468,var(--bg));color:var(--ink)}
+header{padding:22px 18px 6px;max-width:1180px;margin:auto}h1{margin:0;font-size:clamp(24px,4.5vw,40px)}h1 span{color:var(--acc)}
+.sub{color:var(--mut);line-height:1.6;max-width:900px}.wrap{max-width:1180px;margin:auto;padding:14px 18px 30px;display:grid;grid-template-columns:320px 1fr;gap:16px}
+@media(max-width:860px){.wrap{grid-template-columns:1fr}}
+.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:16px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.card h2{margin:0 0 12px;font-size:17px}.ctl{margin:13px 0}.ctl label{display:flex;justify-content:space-between;color:var(--mut);font-size:13px;margin-bottom:5px}.ctl output{color:var(--acc);font-weight:700}
+input[type=range]{width:100%;accent-color:var(--acc)}select,input[type=number]{width:100%;padding:9px;border-radius:9px;border:1px solid var(--line);background:#0d1730;color:var(--ink)}
+.row{display:flex;gap:8px;flex-wrap:wrap}button{flex:1;padding:10px;border:0;border-radius:10px;background:var(--acc);color:#231300;font-weight:800;cursor:pointer}button.alt{background:#24365e;color:var(--ink)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:10px}.stat{background:#0d1730;border:1px solid var(--line);border-radius:12px;padding:11px}.stat b{display:block;font-size:21px;color:var(--acc2)}.stat span{font-size:12px;color:var(--mut)}
+canvas{width:100%;height:auto;background:#0a1428;border:1px solid var(--line);border-radius:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right}th{color:var(--mut);text-align:right}
+.note{color:var(--mut);font-size:13px;line-height:1.7}footer{max-width:1180px;margin:auto;padding:0 18px 34px;color:var(--mut);font-size:12.5px;line-height:1.7}
+.badge{display:inline-block;padding:2px 9px;border-radius:99px;background:#3a2a10;color:var(--acc);font-size:12px;font-weight:700}
+</style>
+</head>
+<body>
+<header>
+<h1>翼型極曲線實驗室 <span>Airfoil Polar Lab</span></h1>
+<p class="sub">以 Hess–Smith <b>渦流／源面板法（vortex panel method）</b>求 NACA 四位數翼型表面壓力分佈，再耦合 Thwaites 層流積分與簡化 Head 紊流夾帶邊界層積分，迭代黏性–無黏去彎（decambering）修正，得到 Cl / Cd 極曲線與失速預測——簡化版 XFOIL 式耦合。<span class="badge">近似模型</span></p>
+</header>
+<div class="wrap">
+<section class="card">
+<h2>⚙️ 參數控制</h2>
+<div class="ctl"><label>翼型 NACA 四位數</label>
+<select id="airfoil"><option>0012</option><option selected>2412</option><option>4412</option><option>2415</option><option>4415</option><option>0009</option><option>6412</option></select></div>
+<div class="ctl"><label>攻角 α <output id="oAlpha"></output></label><input type="range" id="alpha" min="-6" max="20" step="0.25" value="4"></div>
+<div class="ctl"><label>雷諾數 Re（弦長）<output id="oRe"></output></label><input type="range" id="logRe" min="5" max="7" step="0.05" value="6"></div>
+<div class="ctl"><label>面板數 N <output id="oN"></output></label><input type="range" id="npan" min="40" max="120" step="20" value="80"></div>
+<div class="ctl"><label>強制轉捩位置 x/c（上表面，1=自由轉捩）<output id="oTrip"></output></label><input type="range" id="trip" min="0.05" max="1" step="0.05" value="1"></div>
+<div class="row"><button id="btnPolar">計算極曲線</button><button class="alt" id="btnReset">重設</button></div>
+<p class="note">方法：常強度源面板＋全域渦流強度、Kutta 條件、LU 分解重用；邊界層以 Thwaites λ 參數判分離、Michel 準則判轉捩、Ludwieg–Tillmann 摩擦律、Squire–Young 尾跡阻力公式。分離點前移時以有效攻角衰減迭代耦合，模擬失速升力崩落。</p>
+<div id="status" class="note" role="status"></div>
+</section>
+<main style="display:grid;gap:16px">
+<section class="card"><h2>📐 目前攻角結果</h2><div class="grid" id="stats"></div></section>
+<section class="card"><h2>翼型與表面壓力係數 Cp</h2><canvas id="cvCp" width="860" height="380"></canvas>
+<p class="note">上圖：翼型外形與分離點（紅點）；下半：Cp 分佈（負值向上為吸力峰）。</p></section>
+<section class="card"><h2>極曲線 Cl–α 與 Cd–Cl</h2><canvas id="cvPolar" width="860" height="380"></canvas>
+<div id="polarInfo" class="note"></div></section>
+<section class="card"><h2>邊界層診斷（上表面）</h2><div style="overflow:auto"><table id="blTable"></table></div></section>
+</main>
+</div>
+<footer>免責聲明：本網站為非營利教育用途。面板法＋積分邊界層為<b>近似／教學模型</b>，失速與分離為簡化示意，結果不可用於真實飛行器設計、製造或飛安判斷；正式設計請使用經驗證的 CFD／風洞資料。</footer>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+/* ---------- NACA 4-digit geometry ---------- */
+function nacaGeometry(code,npan){
+  code=String(code).padStart(4,"0");
+  const m=+code[0]/100,p=+code[1]/10,t=+code.slice(2)/100;
+  const half=Math.max(10,Math.round(npan/2));
+  const xs=[];for(let i=0;i<=half;i++)xs.push(0.5*(1+Math.cos(Math.PI*i/half))); // TE->LE cosine
+  function geom(x,upper){
+    const yt=5*t*(0.2969*Math.sqrt(Math.max(x,0))-0.1260*x-0.3516*x*x+0.2843*x*x*x-0.1036*x*x*x*x);
+    let yc=0,dyc=0;
+    if(m>0&&p>0){ if(x<p){yc=m/(p*p)*(2*p*x-x*x);dyc=2*m/(p*p)*(p-x);}
+      else{yc=m/((1-p)*(1-p))*((1-2*p)+2*p*x-x*x);dyc=2*m/((1-p)*(1-p))*(p-x);} }
+    const th=Math.atan(dyc);
+    return upper?{x:x-yt*Math.sin(th),y:yc+yt*Math.cos(th)}:{x:x+yt*Math.sin(th),y:yc-yt*Math.cos(th)};
+  }
+  const pts=xs.map(x=>geom(x,true));
+  for(let i=xs.length-2;i>=1;i--)pts.push(geom(xs[i],false)); // LE->near TE lower
+  return {code,m,p,t,pts};
+}
+/* ---------- Panel method (Hess-Smith source + vortex) ---------- */
+function buildPanels(geo){
+  const pts=geo.pts,N=pts.length,panels=[];
+  for(let i=0;i<N;i++){
+    const a=pts[i],b=pts[(i+1)%N],dx=b.x-a.x,dy=b.y-a.y,S=Math.hypot(dx,dy)||1e-9;
+    const tx=dx/S,ty=dy/S;
+    panels.push({x1:a.x,y1:a.y,x2:b.x,y2:b.y,S,tx,ty,nx:ty,ny:-tx,cx:(a.x+b.x)/2,cy:(a.y+b.y)/2});
+  }
+  // influence[i][j] = {st,sn,vt,vn} tangential/normal velocity at i from unit source / unit vortex on j
+  const infl=[];
+  for(let i=0;i<N;i++){infl.push([]);
+    for(let j=0;j<N;j++){
+      const pj=panels[j],pi=panels[i];
+      const dx=pi.cx-pj.x1,dy=pi.cy-pj.y1;
+      const X=dx*pj.tx+dy*pj.ty,Y=dx*pj.nx+dy*pj.ny,S=pj.S;
+      let src,vor;
+      if(i===j){src=[0,0.5];vor=[-0.5,0];}
+      else{
+        let beta=Math.atan2(Y,X-S)-Math.atan2(Y,X);
+        while(beta>Math.PI)beta-=2*Math.PI;while(beta<-Math.PI)beta+=2*Math.PI;
+        const lt=Math.log((X*X+Y*Y)/((X-S)*(X-S)+Y*Y));
+        src=[lt/(4*Math.PI),beta/(2*Math.PI)];
+        vor=[-beta/(2*Math.PI),lt/(4*Math.PI)];
+      }
+      const sg=[src[0]*pj.tx+src[1]*pj.nx,src[0]*pj.ty+src[1]*pj.ny];
+      const vg=[vor[0]*pj.tx+vor[1]*pj.nx,vor[0]*pj.ty+vor[1]*pj.ny];
+      infl[i].push({st:sg[0]*pi.tx+sg[1]*pi.ty,sn:sg[0]*pi.nx+sg[1]*pi.ny,
+                    vt:vg[0]*pi.tx+vg[1]*pi.ty,vn:vg[0]*pi.nx+vg[1]*pi.ny});
+    }
+  }
+  // Assemble (N+1)x(N+1) system matrix and LU-factor it once
+  const M=N+1,A=[];
+  for(let i=0;i<M;i++)A.push(new Array(M).fill(0));
+  for(let i=0;i<N;i++){
+    let vsum=0;
+    for(let j=0;j<N;j++){A[i][j]=infl[i][j].sn;vsum+=infl[i][j].vn;}
+    A[i][N]=vsum;
+  }
+  for(const idx of [0,N-1]){ // Kutta: tangential velocities at TE panels cancel
+    let vsum=0;
+    for(let j=0;j<N;j++){A[N][j]+=infl[idx][j].st;vsum+=infl[idx][j].vt;}
+    A[N][N]+=vsum;
+  }
+  const lu=luFactor(A);
+  return {panels,infl,N,lu};
+}
+function luFactor(A){
+  const n=A.length,LU=A.map(r=>r.slice()),perm=[];
+  for(let i=0;i<n;i++)perm.push(i);
+  for(let c=0;c<n;c++){
+    let piv=c,best=Math.abs(LU[c][c]);
+    for(let r=c+1;r<n;r++)if(Math.abs(LU[r][c])>best){best=Math.abs(LU[r][c]);piv=r;}
+    if(piv!==c){const tr=LU[c];LU[c]=LU[piv];LU[piv]=tr;const tp=perm[c];perm[c]=perm[piv];perm[piv]=tp;}
+    const d=LU[c][c]||1e-12;
+    for(let r=c+1;r<n;r++){const f=LU[r][c]/d;LU[r][c]=f;
+      for(let k=c+1;k<n;k++)LU[r][k]-=f*LU[c][k];}
+  }
+  return {LU,perm,n};
+}
+function luSolve(f,b){
+  const {LU,perm,n}=f,x=new Array(n);
+  const y=new Array(n);
+  for(let i=0;i<n;i++){let s=b[perm[i]];for(let k=0;k<i;k++)s-=LU[i][k]*y[k];y[i]=s;}
+  for(let i=n-1;i>=0;i--){let s=y[i];for(let k=i+1;k<n;k++)s-=LU[i][k]*x[k];x[i]=s/(LU[i][i]||1e-12);}
+  return x;
+}
+function panelSolve(model,alphaDeg){
+  const {panels,infl,N,lu}=model,a=alphaDeg*Math.PI/180;
+  const Vx=Math.cos(a),Vy=Math.sin(a),rhs=new Array(N+1);
+  for(let i=0;i<N;i++)rhs[i]=-(Vx*panels[i].nx+Vy*panels[i].ny);
+  rhs[N]=-(Vx*(panels[0].tx+panels[N-1].tx)+Vy*(panels[0].ty+panels[N-1].ty));
+  const sol=luSolve(lu,rhs),lam=sol.slice(0,N),gamma=sol[N];
+  let Cx=0,Cy=0;const Vt=[],Cp=[];
+  for(let i=0;i<N;i++){
+    let v=Vx*panels[i].tx+Vy*panels[i].ty;
+    for(let j=0;j<N;j++)v+=lam[j]*infl[i][j].st+gamma*infl[i][j].vt;
+    Vt.push(v);const cp=1-v*v;Cp.push(cp);
+    Cx+=-cp*panels[i].nx*panels[i].S;Cy+=-cp*panels[i].ny*panels[i].S;
+  }
+  const Cl=Cy*Math.cos(a)-Cx*Math.sin(a),CdP=Cy*Math.sin(a)+Cx*Math.cos(a);
+  let Cm=0;for(let i=0;i<N;i++)Cm+= -Cp[i]*panels[i].S*((panels[i].cx-0.25)*panels[i].ny-panels[i].cy*panels[i].nx);
+  return {alpha:alphaDeg,Cl,CdPressure:CdP,Cx,Cy,Cm_c4:-Cm,gamma,Vt,Cp,
+          CpMin:Math.min.apply(null,Cp)};
+}
+/* ---------- Integral boundary layer ---------- */
+function surfaceStations(model,sol,upper){
+  // stations LE -> TE along one surface: {x,s,Ue}
+  const {panels,N}=model,idx=[];
+  if(upper){for(let i=N/2;i>=0;i--)idx.push(i);}       // panel N/2 near LE .. 0 TE
+  else{for(let i=N/2+1;i<N;i++)idx.push(i);}           // LE .. TE lower
+  const st=[];let s=0,px=null,py=null;
+  for(const i of idx){
+    const p=panels[i];
+    if(px!==null)s+=Math.hypot(p.cx-px,p.cy-py);
+    px=p.cx;py=p.cy;
+    st.push({x:p.cx,y:p.cy,s,Ue:Math.abs(sol.Vt[i])});
+  }
+  // light smoothing of Ue (panel noise near LE)
+  for(let k=0;k<2;k++){const u=st.map(o=>o.Ue);
+    for(let i=1;i<st.length-1;i++)st[i].Ue=0.25*u[i-1]+0.5*u[i]+0.25*u[i+1];}
+  return st;
+}
+function boundaryLayer(stations,Re,tripX){
+  // Ue normalised by Uinf, lengths by chord; nu = 1/Re
+  const nu=1/Re,n=stations.length;
+  const dUe=new Array(n).fill(0);
+  for(let i=0;i<n;i++){
+    const a=stations[Math.max(0,i-2)],b=stations[Math.min(n-1,i+2)];
+    dUe[i]=clamp((b.Ue-a.Ue)/Math.max(b.s-a.s,1e-6),-1.8,3.5);
+  }
+  let integral=0,theta=1e-5,H=2.59,turbulent=false,sepX=1,transX=1,separated=false;
+  const rows=[];
+  for(let i=0;i<n;i++){
+    const st=stations[i],Ue=clamp(st.Ue,0.05,3);
+    const ds=i?Math.max(st.s-stations[i-1].s,1e-6):0;
+    if(!turbulent){
+      integral+=Math.pow(Ue,5)*ds;
+      theta=Math.sqrt(Math.max(0.47*nu*integral/Math.pow(Ue,6),1e-12));
+      const lambda=clamp(theta*theta/nu*dUe[i],-0.18,0.13);
+      H=lambda>=0?2.59-3.75*lambda+5.24*lambda*lambda
+                 :2.59-7.14*lambda+44.5*lambda*lambda; // Thwaites-type correlation (approx)
+      H=clamp(H,1.8,4);
+      const ReTheta=Ue*theta/nu,ReS=Ue*Math.max(st.s,1e-4)/nu;
+      const ReThetaCrit=1.174*(1+22400/Math.max(ReS,1))*Math.pow(Math.max(ReS,1),0.46); // Michel
+      if(st.x>0.02&&(ReTheta>Math.min(ReThetaCrit,900)||lambda<=-0.085||st.x>=tripX)){
+        turbulent=true;transX=st.x;H=1.45;
+      }
+      rows.push({x:st.x,s:st.s,Ue,theta,H,lambda,turbulent:false,Cf:0});
+    }else{
+      const ReTheta=Math.max(Ue*theta/nu,10);
+      let Cf=0.246*Math.pow(10,-0.678*H)*Math.pow(ReTheta,-0.268); // Ludwieg-Tillmann
+      Cf=clamp(Cf,0,0.012);
+      const pg=clamp(-(Math.max(st.s,0.02)/Ue)*dUe[i],-0.5,0.75); // deceleration parameter
+      const Heq=clamp(1.30+3.0*Math.max(0,pg-0.10),1.25,3.4);
+      let dTheta=(Cf/2-(2+H)*theta/Ue*dUe[i])*ds;
+      if(separated)dTheta+=0.012*ds;
+      theta=clamp(theta+clamp(dTheta,-0.001,0.0025),1e-5,0.035);
+      H=clamp(H+(Heq-H)*clamp(ds/(8*theta+0.025),0,1),1.1,3.2);
+      if(!separated&&H>2.45&&st.x>0.08&&st.x<0.97){separated=true;sepX=st.x;}
+      rows.push({x:st.x,s:st.s,Ue,theta,H,lambda:0,turbulent:true,Cf});
+    }
+  }
+  const te=rows[rows.length-1];
+  return {rows,thetaTE:te.theta,Hte:te.H,UeTE:te.Ue,sepX:separated?sepX:1,transX,separated};
+}
+/* ---------- Viscous-inviscid coupling ---------- */
+function analyse(code,alphaDeg,Re,opts){
+  opts=opts||{};
+  const model=opts.model||buildPanels(nacaGeometry(code,opts.npan||80));
+  let alphaEff=alphaDeg,result=null;
+  for(let iter=0;iter<14;iter++){
+    const sol=panelSolve(model,alphaEff);
+    const upSt=surfaceStations(model,sol,true);
+    const up=boundaryLayer(upSt,Re,opts.tripX==null?1:opts.tripX);
+    const lo=boundaryLayer(surfaceStations(model,sol,false),Re,1);
+    // Leading-edge bubble bursting: very strong suction peak drives separation
+    // rapidly forward at high incidence (simplified stall mechanism, labelled approx).
+    const UePeak=Math.max.apply(null,upSt.map(s=>s.Ue));
+    const bubbleX=UePeak>2.45?clamp(0.85-0.7*(UePeak-2.45),0.15,0.85):1;
+    const sepEff=Math.min(up.sepX,bubbleX);
+    // Squire-Young wake drag from both TE momentum thicknesses
+    const thetaWake=up.thetaTE+lo.thetaTE;
+    const Hte=(up.Hte+lo.Hte)/2,UeTE=clamp((up.UeTE+lo.UeTE)/2,0.3,1.4);
+    let Cd=2*thetaWake*Math.pow(UeTE,(Hte+5)/2);
+    const sepFrac=clamp(1-sepEff,0,1);
+    Cd+=0.35*sepFrac*sepFrac*Math.max(0,Math.sin(Math.max(alphaDeg,0)*Math.PI/180))+0.15*Math.pow(sepFrac,3);
+    // decambering: separation ahead of TE reduces effective incidence (stall model)
+    const target=alphaDeg-22*Math.pow(clamp(0.88-sepEff,0,1),1.3)*(alphaDeg>0?1:0.4);
+    const liftLoss=1-0.9*Math.pow(clamp(0.80-sepEff,0,1),1.5);
+    result={code,alpha:alphaDeg,alphaEff,Re,Cl:sol.Cl*liftLoss,Cd,ClInviscid:panelSolve(model,alphaDeg).Cl,
+      CdPressure:sol.CdPressure,Cm:sol.Cm_c4,Cp:sol.Cp,CpMin:sol.CpMin,Vt:sol.Vt,
+      sepX:sepEff,sepXBL:up.sepX,UePeak,transX:up.transX,thetaTE:thetaWake,Hte,upper:up,lower:lo,model,iterations:iter+1};
+    if(Math.abs(target-alphaEff)<0.02){alphaEff=target;break;}
+    alphaEff+=(target-alphaEff)*0.35;
+  }
+  result.alphaEff=alphaEff;
+  result.efficiency=result.Cd>0?result.Cl/result.Cd:0;
+  return result;
+}
+function polar(code,Re,opts){
+  opts=opts||{};
+  const model=buildPanels(nacaGeometry(code,opts.npan||80));
+  const pts=[];
+  for(let a=-6;a<=20.001;a+=1)pts.push(analyse(code,a,Re,Object.assign({},opts,{model})));
+  let best=pts[0],clMax=pts[0];
+  for(const p of pts){if(p.efficiency>best.efficiency&&p.alpha>=0)best=p;if(p.Cl>clMax.Cl)clMax=p;}
+  return {points:pts,clMax:clMax.Cl,stallAlpha:clMax.alpha,bestEfficiency:best.efficiency,bestAlpha:best.alpha,model};
+}
+/* ---------- UI ---------- */
+const state={result:null,polar:null};
+function fmt(v,d){return (v==null||!isFinite(v))?"—":v.toFixed(d==null?3:d);}
+function drawChart(cv,series,xlab,ylab){
+  if(!cv)return;let ctx=null;try{ctx=cv.getContext&&cv.getContext("2d");}catch(e){ctx=null;}
+  if(!ctx)return;
+  const W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);
+  let xmin=1e9,xmax=-1e9,ymin=1e9,ymax=-1e9;
+  series.forEach(s=>s.pts.forEach(p=>{xmin=Math.min(xmin,p[0]);xmax=Math.max(xmax,p[0]);ymin=Math.min(ymin,p[1]);ymax=Math.max(ymax,p[1]);}));
+  if(!isFinite(xmin))return;
+  const padX=(xmax-xmin)*0.08||1,padY=(ymax-ymin)*0.12||1;xmin-=padX;xmax+=padX;ymin-=padY;ymax+=padY;
+  const L=58,R=14,T=14,B=42,X=v=>L+(v-xmin)/(xmax-xmin)*(W-L-R),Y=v=>H-B-(v-ymin)/(ymax-ymin)*(H-T-B);
+  ctx.strokeStyle="#2a3a5f";ctx.fillStyle="#9db0d6";ctx.font="12px system-ui";
+  for(let i=0;i<=4;i++){const xv=xmin+(xmax-xmin)*i/4,yv=ymin+(ymax-ymin)*i/4;
+    ctx.beginPath();ctx.moveTo(X(xv),T);ctx.lineTo(X(xv),H-B);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(L,Y(yv));ctx.lineTo(W-R,Y(yv));ctx.stroke();
+    ctx.fillText(xv.toFixed(2),X(xv)-12,H-B+18);ctx.fillText(yv.toFixed(2),6,Y(yv)+4);}
+  if(ymin<0&&ymax>0){ctx.strokeStyle="#54688f";ctx.beginPath();ctx.moveTo(L,Y(0));ctx.lineTo(W-R,Y(0));ctx.stroke();}
+  series.forEach(s=>{ctx.strokeStyle=s.color;ctx.lineWidth=2.4;ctx.beginPath();
+    s.pts.forEach((p,i)=>i?ctx.lineTo(X(p[0]),Y(p[1])):ctx.moveTo(X(p[0]),Y(p[1])));ctx.stroke();
+    if(s.dots){ctx.fillStyle=s.color;s.pts.forEach(p=>{ctx.beginPath();ctx.arc(X(p[0]),Y(p[1]),3,0,7);ctx.fill();});}});
+  ctx.fillStyle="#e8eefc";ctx.fillText(xlab,W/2-30,H-6);ctx.save();ctx.translate(14,H/2);ctx.rotate(-Math.PI/2);ctx.fillText(ylab,-30,0);ctx.restore();
+}
+function render(){
+  const code=$("airfoil").value,alpha=+$("alpha").value,Re=Math.pow(10,+$("logRe").value),
+        npan=+$("npan").value,trip=+$("trip").value;
+  $("oAlpha").textContent=alpha.toFixed(2)+"°";$("oRe").textContent=Re.toExponential(2);
+  $("oN").textContent=npan;$("oTrip").textContent=trip>=1?"自由":trip.toFixed(2);
+  const r=analyse(code,alpha,Re,{npan,tripX:trip});state.result=r;
+  const stats=[["升力係數 Cl",fmt(r.Cl)],["阻力係數 Cd",fmt(r.Cd,4)],["升阻比 Cl/Cd",fmt(r.efficiency,1)],
+    ["無黏 Cl",fmt(r.ClInviscid)],["有效攻角 αeff",fmt(r.alphaEff,2)+"°"],["力矩 Cm,c/4",fmt(r.Cm)],
+    ["Cp 最小值",fmt(r.CpMin,2)],["上表面分離 x/c",r.sepX>=1?"無（至 TE）":fmt(r.sepX,2)],
+    ["轉捩 x/c",fmt(r.transX,2)],["尾緣 θ/c（合計）",fmt(r.thetaTE,4)]];
+  $("stats").innerHTML=stats.map(s=>'<div class="stat"><b>'+s[1]+'</b><span>'+s[0]+'</span></div>').join("");
+  $("status").textContent=r.sepX<0.6?"⚠️ 大範圍分離：已進入失速區（近似模型）。":(r.sepX<1?"上表面尾段分離，升力斜率開始衰減。":"附著流動，面板法＋邊界層耦合收斂。");
+  // Cp chart: upper/lower Cp vs x (panel centres)
+  const panels=r.model.panels,half=r.model.N/2;
+  const up=[],lo=[];
+  for(let i=half;i>=0;i--)up.push([panels[i].cx,-r.Cp[i]]);
+  for(let i=half+1;i<r.model.N;i++)lo.push([panels[i].cx,-r.Cp[i]]);
+  drawChart($("cvCp"),[{pts:up,color:"#ffb454"},{pts:lo,color:"#4cc9f0"}],"x/c","-Cp");
+  // BL table (sampled)
+  const rows=r.upper.rows.filter((_,i)=>i%6===0||i===r.upper.rows.length-1);
+  $("blTable").innerHTML="<tr><th>x/c</th><th>Ue/U∞</th><th>θ/c</th><th>H</th><th>狀態</th></tr>"+
+    rows.map(o=>"<tr><td>"+fmt(o.x,2)+"</td><td>"+fmt(o.Ue,2)+"</td><td>"+fmt(o.theta,4)+"</td><td>"+fmt(o.H,2)+"</td><td>"+(o.turbulent?"紊流":"層流")+"</td></tr>").join("");
+  return r;
+}
+function renderPolar(){
+  const code=$("airfoil").value,Re=Math.pow(10,+$("logRe").value),npan=+$("npan").value,trip=+$("trip").value;
+  const pol=polar(code,Re,{npan,tripX:trip});state.polar=pol;
+  drawChart($("cvPolar"),[
+    {pts:pol.points.map(p=>[p.alpha,p.Cl]),color:"#ffb454",dots:true},
+    {pts:pol.points.map(p=>[p.alpha,p.Cd*10]),color:"#4cc9f0"}
+  ],"α (deg)","Cl（橙） / 10·Cd（藍）");
+  $("polarInfo").innerHTML="NACA "+code+"、Re="+Re.toExponential(1)+"：<b>Cl,max ≈ "+fmt(pol.clMax,2)+"</b> 於 α≈"+pol.stallAlpha+
+    "°（失速預測，近似）；最佳升阻比 ≈ "+fmt(pol.bestEfficiency,0)+" 於 α≈"+pol.bestAlpha+"°。";
+  return pol;
+}
+["airfoil","alpha","logRe","npan","trip"].forEach(id=>{const el=$(id);if(el)el.addEventListener("input",render);});
+if($("btnPolar"))$("btnPolar").addEventListener("click",()=>{render();renderPolar();});
+if($("btnReset"))$("btnReset").addEventListener("click",()=>{$("airfoil").value="2412";$("alpha").value=4;$("logRe").value=6;$("npan").value=80;$("trip").value=1;render();renderPolar();});
+render();renderPolar();
+window.__app={nacaGeometry,buildPanels,panelSolve,boundaryLayer,surfaceStations,analyse,polar,state,render,renderPolar};
+</script>
+</body>
+</html>
